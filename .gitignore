@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local SQLite & logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db

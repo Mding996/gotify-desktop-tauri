@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --bg: #f8fafc;
+  --sidebar: #f3f6fa;
+  --content: #ffffff;
+  --card: #ffffff;
+  --border: #e5e9f0;
+  --fg: #0f172a;
+  --muted: #64748b;
+  --primary: #2563eb;
+  --primary-fg: #ffffff;
+  --accent: #e8f0fe;
+  --hover: #f1f5f9;
+  --mark-bg: #fef08a;
+  --mark-fg: #0f172a;
+  --link: #2563eb;
+  --success: #16a34a;
+  --warning: #d97706;
+  --error: #dc2626;
+  font-size: 15px;
+}
+
+:root[data-font-size="compact"] {
+  font-size: 14px;
+}
+
+:root[data-font-size="normal"] {
+  font-size: 15px;
+}
+
+:root[data-font-size="comfortable"] {
+  font-size: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1120;
+    --sidebar: #111827;
+    --content: #0f172a;
+    --card: #162032;
+    --border: #263348;
+    --fg: #f1f5f9;
+    --muted: #94a3b8;
+    --primary: #3b82f6;
+    --primary-fg: #ffffff;
+    --accent: rgba(59, 130, 246, 0.18);
+    --hover: rgba(148, 163, 184, 0.10);
+    --mark-bg: rgba(250, 204, 21, 0.28);
+    --mark-fg: #fef9c3;
+    --link: #60a5fa;
+    --success: #22c55e;
+    --warning: #f59e0b;
+    --error: #ef4444;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b1120;
+  --sidebar: #111827;
+  --content: #0f172a;
+  --card: #162032;
+  --border: #263348;
+  --fg: #f1f5f9;
+  --muted: #94a3b8;
+  --primary: #3b82f6;
+  --primary-fg: #ffffff;
+  --accent: rgba(59, 130, 246, 0.18);
+  --hover: rgba(148, 163, 184, 0.10);
+  --mark-bg: rgba(250, 204, 21, 0.28);
+  --mark-fg: #fef9c3;
+  --link: #60a5fa;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --error: #ef4444;
+}
+
+:root[data-theme="light"] {
+  --bg: #f8fafc;
+  --sidebar: #f3f6fa;
+  --content: #ffffff;
+  --card: #ffffff;
+  --border: #e5e9f0;
+  --fg: #0f172a;
+  --muted: #64748b;
+  --primary: #2563eb;
+  --primary-fg: #ffffff;
+  --accent: #e8f0fe;
+  --hover: #f1f5f9;
+  --mark-bg: #fef08a;
+  --mark-fg: #0f172a;
+  --link: #2563eb;
+  --success: #16a34a;
+  --warning: #d97706;
+  --error: #dc2626;
+}
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.font-mono, code, pre, kbd {
+  font-family: var(--font-mono);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.md-body {
+  max-width: 78ch;
+  line-height: 1.75;
+}
+.md-body h1, .md-body h2, .md-body h3 {
+  font-weight: 600;
+  margin: 12px 0 6px;
+}
+.md-body h1 { font-size: 1.33rem; }
+.md-body h2 { font-size: 1.2rem; }
+.md-body h3 { font-size: 1.07rem; }
+.md-body p { margin: 8px 0; line-height: 1.75; font-size: 1rem; }
+.md-body ul, .md-body ol { padding-left: 22px; margin: 8px 0; font-size: 1rem; }
+.md-body ul { list-style: disc; }
+.md-body ol { list-style: decimal; }
+.md-body pre {
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+.md-body code {
+  background: var(--sidebar);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+}
+.md-body pre code {
+  background: transparent;
+  padding: 0;
+}
+.md-body a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-body blockquote {
+  border-left: 3px solid var(--primary);
+  padding-left: 12px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.md-body img {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin: 8px 0;
+}
