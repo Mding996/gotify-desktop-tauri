@@ -124,6 +124,7 @@ export const api = {
   sendTestNotification: () => invoke<void>('send_test_notification'),
   openMainWithMessage: (messageId: number) =>
     invoke<void>('open_main_with_message', { messageId }),
+  showMainWindow: () => invoke<void>('show_main_window'),
   takePendingSelectMessage: () => invoke<number | null>('take_pending_select_message'),
   setMessageRead: (id: number, isRead: boolean) =>
     invoke<void>('set_message_read', { id, isRead }),

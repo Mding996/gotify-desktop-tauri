@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import {
     api,
@@ -67,7 +67,15 @@
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let listScrollEl = $state<HTMLDivElement | null>(null);
 
-  let sidebarCollapsed = $state(false);
+  let sidebarCollapsed = $state(
+    typeof localStorage !== 'undefined' && localStorage.getItem('gotify_sidebar_collapsed') === '1'
+  );
+  function toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('gotify_sidebar_collapsed', sidebarCollapsed ? '1' : '0');
+    }
+  }
   let addServerOpen = $state(false);
   let composeOpen = $state(false);
   let isMaximized = $state(false);
@@ -363,14 +371,24 @@
 
   onMount(() => {
     const appWindow = getCurrentWindow();
-    appWindow.isMaximized().then((v) => (isMaximized = v));
 
-    refreshAll().then(async () => {
-      const pendingId = await api.takePendingSelectMessage();
-      if (pendingId !== null) {
-        await focusMessageById(pendingId);
+    (async () => {
+      try {
+        const [maxState] = await Promise.all([
+          appWindow.isMaximized().catch(() => false),
+          refreshAll()
+        ]);
+        isMaximized = maxState;
+        const pendingId = await api.takePendingSelectMessage();
+        if (pendingId !== null) {
+          await focusMessageById(pendingId);
+        }
+      } finally {
+        await tick();
+        await new Promise<void>((resolve) => setTimeout(resolve, 16));
+        await api.showMainWindow().catch(() => {});
       }
-    });
+    })();
 
     const unlisteners: (() => void)[] = [];
     appWindow
@@ -439,7 +457,7 @@
       <button
         type="button"
         title="折叠/展开左栏"
-        onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
+        onclick={toggleSidebar}
         class="p-1.5 rounded-md hover:bg-[var(--accent)] text-[var(--muted)] hover:text-[var(--fg)] transition"
       >
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

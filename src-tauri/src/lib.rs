@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::Color;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindowBuilder, WindowEvent,
 };
 use ws::WsManager;
@@ -72,40 +73,49 @@ pub fn update_tray_latest_otp(app: &AppHandle, entry: Option<(String, i64)>) {
     }
 }
 
-fn bounds_visible_on_any_monitor(app: &AppHandle, bounds: &WindowBounds) -> bool {
+fn find_monitor_for_bounds(app: &AppHandle, bounds: &WindowBounds) -> Option<Monitor> {
     if bounds.width < 400 || bounds.height < 300 {
-        return false;
+        return None;
     }
-    let Ok(monitors) = app.available_monitors() else {
-        return false;
-    };
+    let monitors = app.available_monitors().ok()?;
     if monitors.is_empty() {
-        return false;
+        return None;
     }
     let bx1 = bounds.x as i64;
     let by1 = bounds.y as i64;
     let bx2 = bx1 + bounds.width as i64;
     let by2 = by1 + bounds.height as i64;
-    monitors.into_iter().any(|m| {
-        let wa = m.work_area();
-        let mx1 = wa.position.x as i64;
-        let my1 = wa.position.y as i64;
-        let mx2 = mx1 + wa.size.width as i64;
-        let my2 = my1 + wa.size.height as i64;
-        let overlap_w = bx2.min(mx2) - bx1.max(mx1);
-        let overlap_h = by2.min(my2) - by1.max(my1);
-        overlap_w >= 120 && overlap_h >= 120
-    })
+    monitors
+        .into_iter()
+        .filter_map(|m| {
+            let wa = m.work_area();
+            let mx1 = wa.position.x as i64;
+            let my1 = wa.position.y as i64;
+            let mx2 = mx1 + wa.size.width as i64;
+            let my2 = my1 + wa.size.height as i64;
+            let overlap_w = bx2.min(mx2) - bx1.max(mx1);
+            let overlap_h = by2.min(my2) - by1.max(my1);
+            if overlap_w >= 120 && overlap_h >= 120 {
+                Some((overlap_w * overlap_h, m))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(area, _)| *area)
+        .map(|(_, m)| m)
 }
 
 fn capture_window_bounds(
     app: &AppHandle,
     win: &tauri::WebviewWindow,
 ) -> Option<WindowBounds> {
-    let maximized = win.is_maximized().unwrap_or(false);
     let last_normal = app
         .try_state::<AppState>()
         .and_then(|s| s.last_normal_window_bounds.lock().ok().and_then(|g| g.clone()));
+    if win.is_minimized().unwrap_or(false) {
+        return last_normal;
+    }
+    let maximized = win.is_maximized().unwrap_or(false);
     if maximized {
         if let Some(mut prev) = last_normal {
             prev.maximized = true;
@@ -140,29 +150,13 @@ fn persist_window_bounds(app: &AppHandle, win: &tauri::WebviewWindow) {
     }
 }
 
-fn apply_saved_window_bounds(app: &AppHandle, win: &tauri::WebviewWindow) {
-    let saved = app
-        .try_state::<AppState>()
-        .and_then(|s| s.db.lock().ok().and_then(|db| db.get_window_bounds().ok()))
-        .flatten();
-    let Some(bounds) = saved else {
-        return;
-    };
-    if bounds_visible_on_any_monitor(app, &bounds) {
-        let _ = win.set_size(PhysicalSize::new(bounds.width, bounds.height));
-        let _ = win.set_position(PhysicalPosition::new(bounds.x, bounds.y));
-    }
-    if bounds.maximized {
-        let _ = win.maximize();
-    }
-}
-
 fn attach_main_window_state_listener(app: &AppHandle, win: &tauri::WebviewWindow) {
     let handle = app.clone();
     let win_clone = win.clone();
     win.on_window_event(move |event| match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            if win_clone.is_minimized().unwrap_or(false)
+            if !win_clone.is_visible().unwrap_or(false)
+                || win_clone.is_minimized().unwrap_or(false)
                 || win_clone.is_maximized().unwrap_or(false)
             {
                 return;
@@ -185,6 +179,11 @@ fn attach_main_window_state_listener(app: &AppHandle, win: &tauri::WebviewWindow
         }
         WindowEvent::CloseRequested { .. } => {
             persist_window_bounds(&handle, &win_clone);
+        }
+        WindowEvent::Destroyed => {
+            if let Some(state) = handle.try_state::<AppState>() {
+                state.main_window_ready.store(false, Ordering::SeqCst);
+            }
         }
         _ => {}
     });
@@ -210,17 +209,41 @@ pub fn show_or_recreate_main_window(app: &AppHandle) {
     open_main_window_and_select(app, 0);
 }
 
+pub async fn reveal_main_window(app: &AppHandle) {
+    let _guard = main_window_lock().lock().await;
+    if let Some(win) = app.get_webview_window("main") {
+        if let Some(state) = app.try_state::<AppState>() {
+            state.main_window_ready.store(true, Ordering::SeqCst);
+        }
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 pub fn open_main_window_and_select(app: &AppHandle, message_id: i64) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _guard = main_window_lock().lock().await;
 
         if let Some(win) = handle.get_webview_window("main") {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
-            if message_id > 0 {
-                let _ = win.emit("gotify://select-message", message_id);
+            let is_ready = handle
+                .try_state::<AppState>()
+                .map(|s| s.main_window_ready.load(Ordering::SeqCst))
+                .unwrap_or(true);
+            if is_ready {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+                if message_id > 0 {
+                    let _ = win.emit("gotify://select-message", message_id);
+                }
+            } else if message_id > 0 {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    if let Ok(mut pending) = state.pending_select_message_id.lock() {
+                        *pending = Some(message_id);
+                    }
+                }
             }
             return;
         }
@@ -233,16 +256,96 @@ pub fn open_main_window_and_select(app: &AppHandle, message_id: i64) {
             }
         }
 
-        let maybe_cfg = handle.config().app.windows.first().cloned();
-        if let Some(cfg) = maybe_cfg {
-            if let Ok(builder) = WebviewWindowBuilder::from_config(&handle, &cfg) {
-                if let Ok(win) = builder.build() {
-                    apply_saved_window_bounds(&handle, &win);
-                    attach_main_window_state_listener(&handle, &win);
-                    let _ = win.show();
-                    let _ = win.set_focus();
+        if let Some(state) = handle.try_state::<AppState>() {
+            state.main_window_ready.store(false, Ordering::SeqCst);
+        }
+
+        let (saved_bounds, theme) = handle
+            .try_state::<AppState>()
+            .and_then(|s| {
+                s.db.lock().ok().map(|db| {
+                    let b = db.get_window_bounds().ok().flatten();
+                    let t = db
+                        .get_settings()
+                        .map(|cfg| cfg.theme)
+                        .unwrap_or_else(|_| "system".to_string());
+                    (b, t)
+                })
+            })
+            .unwrap_or_else(|| (None, "system".to_string()));
+
+        let matched_monitor = saved_bounds
+            .as_ref()
+            .and_then(|b| find_monitor_for_bounds(&handle, b));
+
+        let mut builder = WebviewWindowBuilder::new(
+            &handle,
+            "main",
+            WebviewUrl::App("index.html".into()),
+        )
+        .title("Gotify Desktop")
+        .min_inner_size(960.0, 620.0)
+        .resizable(true)
+        .decorations(false)
+        .visible(false);
+
+        if theme == "dark" {
+            builder = builder.background_color(Color(11, 17, 32, 255));
+        } else if theme == "light" {
+            builder = builder.background_color(Color(248, 250, 252, 255));
+        }
+
+        if let (Some(bounds), Some(mon)) = (&saved_bounds, &matched_monitor) {
+            let scale = mon.scale_factor();
+            builder = builder
+                .inner_size(
+                    (bounds.width as f64 / scale).max(960.0),
+                    (bounds.height as f64 / scale).max(620.0),
+                )
+                .position(bounds.x as f64 / scale, bounds.y as f64 / scale);
+        } else {
+            builder = builder.inner_size(1280.0, 800.0).center();
+        }
+
+        if let Ok(win) = builder.build() {
+            if let Some(bounds) = &saved_bounds {
+                if matched_monitor.is_some() {
+                    let _ = win.set_size(PhysicalSize::new(bounds.width, bounds.height));
+                    let _ = win.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+                }
+                if bounds.maximized {
+                    let _ = win.maximize();
+                }
+            } else if let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) {
+                if size.width >= 400 && size.height >= 300 {
+                    if let Some(state) = handle.try_state::<AppState>() {
+                        if let Ok(mut guard) = state.last_normal_window_bounds.lock() {
+                            if guard.is_none() {
+                                *guard = Some(WindowBounds {
+                                    x: pos.x,
+                                    y: pos.y,
+                                    width: size.width,
+                                    height: size.height,
+                                    maximized: false,
+                                });
+                            }
+                        }
+                    }
                 }
             }
+            attach_main_window_state_listener(&handle, &win);
+
+            let fallback_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+                let still_hidden = fallback_handle
+                    .try_state::<AppState>()
+                    .map(|s| !s.main_window_ready.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+                if still_hidden && fallback_handle.get_webview_window("main").is_some() {
+                    reveal_main_window(&fallback_handle).await;
+                }
+            });
         }
     });
 }
@@ -338,8 +441,10 @@ pub fn run() {
     let builder = tauri::Builder::default();
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        show_or_recreate_main_window(app);
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !args.iter().any(|a| a == "--silent") {
+            show_or_recreate_main_window(app);
+        }
     }));
 
     let app = builder
@@ -375,18 +480,14 @@ pub fn run() {
                 pending_select_message_id: Arc::new(Mutex::new(None)),
                 last_normal_window_bounds: Arc::new(Mutex::new(initial_bounds)),
                 latest_otp: Arc::new(Mutex::new(initial_latest_otp.clone())),
+                main_window_ready: Arc::new(AtomicBool::new(false)),
             });
             app.manage(TrayQuitFlag(AtomicBool::new(false)));
 
-            // 若由开机自启带 --silent 启动且开启静默启动，销毁主窗口以极低内存驻留托盘
+            // 仅在非静默启动时按需创建主窗口；开机自启带 --silent 且开启静默启动时不创建任何窗口
             let has_silent_flag = std::env::args().any(|a| a == "--silent");
-            if has_silent_flag && initial_settings.silent_start {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.close();
-                }
-            } else if let Some(win) = app.get_webview_window("main") {
-                apply_saved_window_bounds(app.handle(), &win);
-                attach_main_window_state_listener(app.handle(), &win);
+            if !(has_silent_flag && initial_settings.silent_start) {
+                show_or_recreate_main_window(app.handle());
             }
 
             // 创建系统托盘与菜单
@@ -524,6 +625,7 @@ pub fn run() {
             commands::dismiss_toast,
             commands::send_test_notification,
             commands::open_main_with_message,
+            commands::show_main_window,
             commands::take_pending_select_message,
             commands::get_unread_counts,
             commands::get_storage_stats,

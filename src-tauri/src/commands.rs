@@ -18,6 +18,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub pending_select_message_id: Arc<Mutex<Option<i64>>>,
     pub last_normal_window_bounds: Arc<Mutex<Option<WindowBounds>>>,
     pub latest_otp: Arc<Mutex<Option<(String, i64)>>>,
+    pub main_window_ready: Arc<AtomicBool>,
 }
 
 #[tauri::command]
@@ -1397,6 +1399,12 @@ pub async fn open_main_with_message(
     }
 
     crate::open_main_window_and_select(&app, message_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn show_main_window(app: AppHandle) -> Result<(), String> {
+    crate::reveal_main_window(&app).await;
     Ok(())
 }
 
