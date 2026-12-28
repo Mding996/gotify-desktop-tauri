@@ -12,6 +12,8 @@ import type {
   MessageDto,
   ServerDto,
   ServerStatusEvent,
+  StorageDirInspectDto,
+  StoragePathInfoDto,
   StorageStatsDto,
   SyncHistoryResult,
   ToastQueueState
@@ -189,6 +191,13 @@ export const api = {
   getUnreadCounts: () =>
     invoke<[number, [string, number][], [string, number][]]>('get_unread_counts'),
   getStorageStats: () => invoke<StorageStatsDto>('get_storage_stats'),
+  getAppVersion: () => invoke<string>('get_app_version'),
+  getStoragePathInfo: () => invoke<StoragePathInfoDto>('get_storage_path_info'),
+  inspectStorageDir: (targetDir: string) =>
+    invoke<StorageDirInspectDto>('inspect_storage_dir', { targetDir }),
+  changeStorageDir: (req: { targetDir: string; mode: 'migrate' | 'use_existing' }) =>
+    invoke<StoragePathInfoDto>('change_storage_dir', { req }),
+  openStorageDir: () => invoke<void>('open_storage_dir'),
   getSettings: () => invoke<AppSettings>('get_settings'),
   saveSettings: (settings: AppSettings) => invoke<void>('save_settings', { settings }),
 

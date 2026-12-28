@@ -1,12 +1,13 @@
 use crate::db::Database;
 use crate::gotify::{self, SendAuth};
 use crate::models::{
-    AddServerRequest, AppSettings, ApplicationDto, ClearLocalMessagesRequest,
-    ClearServerMessagesRequest, ClearServerMessagesResult, ClientDto, CreateAppRequest,
-    CreateAppResult, ExportMessagesRequest, MessageDto, QueryMessagesRequest,
+    AddServerRequest, AppSettings, ApplicationDto, ChangeStorageDirRequest,
+    ClearLocalMessagesRequest, ClearServerMessagesRequest, ClearServerMessagesResult, ClientDto,
+    CreateAppRequest, CreateAppResult, ExportMessagesRequest, MessageDto, QueryMessagesRequest,
     RegenerateAppTokenRequest, SendMessageRequest, ServerDto, SetManualAppTokenRequest,
-    StorageStatsDto, SyncHistoryRequest, SyncHistoryResult, ToastNotificationPayload,
-    ToastQueueState, UpdateAppRequest, UpdateServerRequest, UploadAppImageRequest, WindowBounds,
+    StorageDirInspectDto, StoragePathInfoDto, StorageStatsDto, SyncHistoryRequest,
+    SyncHistoryResult, ToastNotificationPayload, ToastQueueState, UpdateAppRequest,
+    UpdateServerRequest, UploadAppImageRequest, WindowBounds,
 };
 use crate::secrets::{
     app_token_key, delete_secret, get_secret, mask_token, server_client_token_key,
@@ -17,11 +18,12 @@ use base64::Engine;
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
@@ -1111,6 +1113,152 @@ pub fn get_unread_counts(
 pub fn get_storage_stats(state: State<'_, AppState>) -> Result<StorageStatsDto, String> {
     let db = state.db.lock().unwrap();
     db.get_storage_stats()
+}
+
+#[tauri::command]
+pub fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+fn build_storage_path_info(app: &AppHandle, db_path: &Path) -> Result<StoragePathInfoDto, String> {
+    let default_db_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("获取默认数据目录失败: {e}"))?;
+    let db_dir = db_path.parent().unwrap_or(default_db_dir.as_path());
+    let is_custom = !crate::paths_equal(db_dir, &default_db_dir);
+    Ok(StoragePathInfoDto {
+        db_path: db_path.to_string_lossy().to_string(),
+        db_dir: db_dir.to_string_lossy().to_string(),
+        default_db_dir: default_db_dir.to_string_lossy().to_string(),
+        is_custom,
+    })
+}
+
+#[tauri::command]
+pub fn get_storage_path_info(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<StoragePathInfoDto, String> {
+    let db_path = state.db.lock().unwrap().db_path().to_path_buf();
+    build_storage_path_info(&app, &db_path)
+}
+
+#[tauri::command]
+pub fn inspect_storage_dir(
+    state: State<'_, AppState>,
+    target_dir: String,
+) -> Result<StorageDirInspectDto, String> {
+    let trimmed = target_dir.trim();
+    if trimmed.is_empty() {
+        return Err("请选择有效的目标目录".to_string());
+    }
+    let target_path = PathBuf::from(trimmed);
+    let target_db_path = target_path.join(crate::DB_FILE_NAME);
+    let cur_dir = state
+        .db
+        .lock()
+        .unwrap()
+        .db_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let is_same_dir = crate::paths_equal(&target_path, &cur_dir);
+    let has_existing_db = target_db_path.is_file();
+    let existing_db_size_bytes = if has_existing_db {
+        std::fs::metadata(&target_db_path)
+            .map(|m| m.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    Ok(StorageDirInspectDto {
+        target_dir: target_path.to_string_lossy().to_string(),
+        target_db_path: target_db_path.to_string_lossy().to_string(),
+        is_same_dir,
+        has_existing_db,
+        existing_db_size_bytes,
+    })
+}
+
+#[tauri::command]
+pub async fn change_storage_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: ChangeStorageDirRequest,
+) -> Result<StoragePathInfoDto, String> {
+    let trimmed = req.target_dir.trim();
+    if trimmed.is_empty() {
+        return Err("请选择有效的目标目录".to_string());
+    }
+    let app_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("获取应用数据目录失败: {e}"))?;
+    let target_path = PathBuf::from(trimmed);
+    std::fs::create_dir_all(&target_path).map_err(|e| format!("创建目标目录失败: {e}"))?;
+
+    let probe_path = target_path.join(".gotify_write_probe");
+    std::fs::write(&probe_path, b"ok").map_err(|e| format!("目标目录不可写: {e}"))?;
+    let _ = std::fs::remove_file(&probe_path);
+
+    let target_db_path = target_path.join(crate::DB_FILE_NAME);
+    let (new_settings, new_latest_otp) = {
+        let mut db = state.db.lock().unwrap();
+        let cur_dir = db
+            .db_path()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        if crate::paths_equal(&target_path, &cur_dir) {
+            return Err("目标目录与当前存储目录相同".to_string());
+        }
+
+        match req.mode.as_str() {
+            "migrate" => {
+                db.backup_database_to(&target_db_path)?;
+            }
+            "use_existing" => {
+                if !target_db_path.is_file() {
+                    return Err("目标目录中未找到 gotify_desktop.db".to_string());
+                }
+            }
+            _ => return Err("不支持的存储切换模式".to_string()),
+        }
+
+        let new_db = Database::open(&target_db_path)?;
+        let custom = if crate::paths_equal(&target_path, &app_dir) {
+            None
+        } else {
+            Some(target_path.as_path())
+        };
+        crate::save_storage_bootstrap_dir(&app_dir, custom)?;
+        *db = new_db;
+
+        let settings = db.get_settings().unwrap_or_default();
+        let latest_otp = db.find_latest_otp_source(20).ok().and_then(|rows| {
+            rows.into_iter().find_map(|(id, title, msg)| {
+                crate::otp::extract_otp(&title, &msg).map(|code| (code, id))
+            })
+        });
+        (settings, latest_otp)
+    };
+
+    state.ws.stop_all().await;
+    state.ws.start_all(app.clone(), state.db.clone()).await;
+    crate::sync_tray_pause_menu(&app, new_settings.notifications_paused);
+    crate::update_tray_latest_otp(&app, new_latest_otp);
+    crate::update_tray_tooltip(&app);
+    let _ = app.emit("gotify://settings-changed", &new_settings);
+    build_storage_path_info(&app, &target_db_path)
+}
+
+#[tauri::command]
+pub fn open_storage_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let db_path = state.db.lock().unwrap().db_path().to_path_buf();
+    app.opener()
+        .reveal_item_in_dir(&db_path)
+        .map_err(|e| format!("打开存储目录失败: {e}"))
 }
 
 #[tauri::command]

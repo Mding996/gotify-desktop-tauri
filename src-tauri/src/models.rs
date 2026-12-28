@@ -354,3 +354,29 @@ pub struct ServerStatusEvent {
     pub status: String,
     pub last_error: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoragePathInfoDto {
+    pub db_path: String,
+    pub db_dir: String,
+    pub default_db_dir: String,
+    pub is_custom: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageDirInspectDto {
+    pub target_dir: String,
+    pub target_db_path: String,
+    pub is_same_dir: bool,
+    pub has_existing_db: bool,
+    pub existing_db_size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeStorageDirRequest {
+    pub target_dir: String,
+    pub mode: String, // "migrate" | "use_existing"
+}

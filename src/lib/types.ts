@@ -98,6 +98,21 @@ export interface StorageStatsDto {
   dbSizeBytes: number;
 }
 
+export interface StoragePathInfoDto {
+  dbPath: string;
+  dbDir: string;
+  defaultDbDir: string;
+  isCustom: boolean;
+}
+
+export interface StorageDirInspectDto {
+  targetDir: string;
+  targetDbPath: string;
+  isSameDir: boolean;
+  hasExistingDb: boolean;
+  existingDbSizeBytes: number;
+}
+
 export interface SyncHistoryResult {
   fetched: number;
   inserted: number;

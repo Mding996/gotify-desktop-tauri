@@ -35,6 +35,10 @@ impl Database {
         Ok(db)
     }
 
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
     fn init_schema(&self) -> Result<(), String> {
         let fts_existed: bool = self
             .conn
@@ -1293,6 +1297,14 @@ impl Database {
         if dest_path.exists() {
             std::fs::remove_file(dest_path)
                 .map_err(|e| format!("覆盖已有备份文件失败: {e}"))?;
+        }
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = dest_path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let sidecar_path = PathBuf::from(sidecar);
+            if sidecar_path.exists() {
+                let _ = std::fs::remove_file(sidecar_path);
+            }
         }
 
         let dest_str = dest_path.to_string_lossy().to_string();

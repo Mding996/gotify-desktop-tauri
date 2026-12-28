@@ -10,9 +10,86 @@ use commands::AppState;
 use db::Database;
 use models::{ToastNotificationPayload, ToastQueueState, WindowBounds};
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+pub const DB_FILE_NAME: &str = "gotify_desktop.db";
+const STORAGE_CONFIG_FILE: &str = "storage_config.json";
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct StorageBootstrapConfig {
+    #[serde(rename = "customDbDir")]
+    custom_db_dir: Option<String>,
+}
+
+pub fn paths_equal(a: &Path, b: &Path) -> bool {
+    let ca = std::fs::canonicalize(a);
+    let cb = std::fs::canonicalize(b);
+    match (ca, cb) {
+        (Ok(pa), Ok(pb)) => {
+            #[cfg(target_os = "windows")]
+            {
+                pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                pa == pb
+            }
+        }
+        _ => {
+            #[cfg(target_os = "windows")]
+            {
+                a.to_string_lossy()
+                    .trim_end_matches(['\\', '/'])
+                    .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                a == b
+            }
+        }
+    }
+}
+
+pub fn resolve_initial_db_path(app_dir: &Path) -> (PathBuf, PathBuf, bool) {
+    let default_db_path = app_dir.join(DB_FILE_NAME);
+    let cfg_path = app_dir.join(STORAGE_CONFIG_FILE);
+    if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
+        if let Ok(cfg) = serde_json::from_str::<StorageBootstrapConfig>(&raw) {
+            if let Some(dir_str) = cfg.custom_db_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let custom_dir = PathBuf::from(dir_str);
+                if !paths_equal(&custom_dir, app_dir) {
+                    return (custom_dir.join(DB_FILE_NAME), default_db_path, true);
+                }
+            }
+        }
+    }
+    (default_db_path.clone(), default_db_path, false)
+}
+
+pub fn save_storage_bootstrap_dir(app_dir: &Path, custom_dir: Option<&Path>) -> Result<(), String> {
+    std::fs::create_dir_all(app_dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    let cfg_path = app_dir.join(STORAGE_CONFIG_FILE);
+    match custom_dir {
+        Some(dir) if !paths_equal(dir, app_dir) => {
+            let cfg = StorageBootstrapConfig {
+                custom_db_dir: Some(dir.to_string_lossy().to_string()),
+            };
+            let json = serde_json::to_string_pretty(&cfg)
+                .map_err(|e| format!("序列化存储配置失败: {e}"))?;
+            std::fs::write(&cfg_path, json).map_err(|e| format!("写入存储配置失败: {e}"))
+        }
+        _ => {
+            if cfg_path.exists() {
+                std::fs::remove_file(&cfg_path)
+                    .map_err(|e| format!("重置存储配置失败: {e}"))?;
+            }
+            Ok(())
+        }
+    }
+}
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
@@ -457,8 +534,14 @@ pub fn run() {
         ))
         .setup(|app| {
             let app_dir = app.path().app_data_dir()?;
-            let db_path = app_dir.join("gotify_desktop.db");
-            let database = Database::open(&db_path).map_err(|e| std::io::Error::other(e))?;
+            let (active_db_path, default_db_path, is_custom) = resolve_initial_db_path(&app_dir);
+            let database = match Database::open(&active_db_path) {
+                Ok(db) => db,
+                Err(_err) if is_custom => {
+                    Database::open(&default_db_path).map_err(|e| std::io::Error::other(e))?
+                }
+                Err(e) => return Err(std::io::Error::other(e).into()),
+            };
             let initial_settings = database.get_settings().unwrap_or_default();
             let initial_bounds = database.get_window_bounds().unwrap_or(None);
             let initial_latest_otp = database
@@ -629,6 +712,11 @@ pub fn run() {
             commands::take_pending_select_message,
             commands::get_unread_counts,
             commands::get_storage_stats,
+            commands::get_app_version,
+            commands::get_storage_path_info,
+            commands::inspect_storage_dir,
+            commands::change_storage_dir,
+            commands::open_storage_dir,
             commands::get_settings,
             commands::save_settings,
         ])

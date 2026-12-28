@@ -2,8 +2,8 @@
 
 :root {
   color-scheme: light dark;
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --bg: #f8fafc;
   --sidebar: #f3f6fa;
@@ -11,14 +11,14 @@
   --card: #ffffff;
   --border: #e5e9f0;
   --fg: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --primary: #2563eb;
   --primary-fg: #ffffff;
   --accent: #e8f0fe;
   --hover: #f1f5f9;
   --mark-bg: #fef08a;
   --mark-fg: #0f172a;
-  --link: #2563eb;
+  --link: #1d4ed8;
   --success: #16a34a;
   --warning: #d97706;
   --error: #dc2626;
@@ -45,7 +45,7 @@
     --card: #162032;
     --border: #263348;
     --fg: #f1f5f9;
-    --muted: #94a3b8;
+    --muted: #a8b8cd;
     --primary: #3b82f6;
     --primary-fg: #ffffff;
     --accent: rgba(59, 130, 246, 0.18);
@@ -66,7 +66,7 @@
   --card: #162032;
   --border: #263348;
   --fg: #f1f5f9;
-  --muted: #94a3b8;
+  --muted: #a8b8cd;
   --primary: #3b82f6;
   --primary-fg: #ffffff;
   --accent: rgba(59, 130, 246, 0.18);
@@ -86,14 +86,14 @@
   --card: #ffffff;
   --border: #e5e9f0;
   --fg: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --primary: #2563eb;
   --primary-fg: #ffffff;
   --accent: #e8f0fe;
   --hover: #f1f5f9;
   --mark-bg: #fef08a;
   --mark-fg: #0f172a;
-  --link: #2563eb;
+  --link: #1d4ed8;
   --success: #16a34a;
   --warning: #d97706;
   --error: #dc2626;
@@ -107,8 +107,8 @@ html, body, #app {
   color: var(--fg);
   font-family: var(--font-sans);
   font-size: 1rem;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: auto;
+  text-rendering: auto;
 }
 
 .font-mono, code, pre, kbd {

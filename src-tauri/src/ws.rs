@@ -158,6 +158,13 @@ impl WsManager {
             handle.abort();
         }
     }
+
+    pub async fn stop_all(&self) {
+        let mut map = self.tasks.lock().await;
+        for (_, handle) in map.drain() {
+            handle.abort();
+        }
+    }
 }
 
 fn set_status(

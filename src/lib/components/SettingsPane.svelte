@@ -1,7 +1,13 @@
 <script lang="ts">
-  import { save as openSaveDialog } from '@tauri-apps/plugin-dialog';
+  import { onMount } from 'svelte';
+  import { open as openFileDialog, save as openSaveDialog } from '@tauri-apps/plugin-dialog';
   import { api, formatBytes } from '../api';
-  import type { AppSettings, StorageStatsDto } from '../types';
+  import type {
+    AppSettings,
+    StorageDirInspectDto,
+    StoragePathInfoDto,
+    StorageStatsDto
+  } from '../types';
   import ConfirmModal from './ConfirmModal.svelte';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
@@ -40,6 +46,90 @@
   let exporting = $state(false);
   let cleanReadConfirmOpen = $state(false);
   let cleaningRead = $state(false);
+  let appVersion = $state('');
+  let storageInfo = $state<StoragePathInfoDto | null>(null);
+  let pendingStorageDir = $state<StorageDirInspectDto | null>(null);
+  let changingStorageDir = $state(false);
+
+  onMount(async () => {
+    const [verRes, infoRes] = await Promise.allSettled([
+      api.getAppVersion(),
+      api.getStoragePathInfo()
+    ]);
+    if (verRes.status === 'fulfilled') appVersion = verRes.value;
+    if (infoRes.status === 'fulfilled') storageInfo = infoRes.value;
+  });
+
+  async function handleOpenStorageDir() {
+    try {
+      await api.openStorageDir();
+    } catch (err) {
+      onNotify('打开目录失败', String(err), true);
+    }
+  }
+
+  async function handleCopyStoragePath() {
+    if (!storageInfo) return;
+    try {
+      await api.copyToClipboard(storageInfo.dbPath);
+      onNotify('已复制路径', storageInfo.dbPath);
+    } catch (err) {
+      onNotify('复制失败', String(err), true);
+    }
+  }
+
+  async function handlePickStorageDir() {
+    try {
+      const selected = await openFileDialog({
+        directory: true,
+        multiple: false,
+        title: '选择本地消息数据库存储目录',
+        defaultPath: storageInfo?.dbDir
+      });
+      if (!selected || typeof selected !== 'string') return;
+      const inspect = await api.inspectStorageDir(selected);
+      if (inspect.isSameDir) {
+        onNotify('无需修改', '所选目录与当前存储目录相同');
+        return;
+      }
+      pendingStorageDir = inspect;
+    } catch (err) {
+      onNotify('检查目录失败', String(err), true);
+    }
+  }
+
+  async function handleResetDefaultStorageDir() {
+    if (!storageInfo?.isCustom) return;
+    try {
+      const inspect = await api.inspectStorageDir(storageInfo.defaultDbDir);
+      if (inspect.isSameDir) return;
+      pendingStorageDir = inspect;
+    } catch (err) {
+      onNotify('检查默认目录失败', String(err), true);
+    }
+  }
+
+  async function confirmChangeStorageDir(mode: 'migrate' | 'use_existing') {
+    if (!pendingStorageDir) return;
+    changingStorageDir = true;
+    try {
+      const next = await api.changeStorageDir({
+        targetDir: pendingStorageDir.targetDir,
+        mode
+      });
+      storageInfo = next;
+      pendingStorageDir = null;
+      await onCleaned();
+      onNotify(
+        mode === 'migrate' ? '存储路径已迁移' : '存储路径已切换',
+        `当前数据库：${next.dbPath}`
+      );
+    } catch (err) {
+      onNotify('修改存储路径失败', String(err), true);
+    } finally {
+      changingStorageDir = false;
+    }
+  }
 
   $effect(() => {
     const cur = settings;
@@ -308,7 +398,7 @@
           bind:value={keywordsText}
           rows="3"
           placeholder="每行一个关键词，例如：&#10;退订&#10;UNLIMITED DATA"
-          class="w-full px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--border)] text-xs font-mono leading-relaxed resize-y"
+          class="w-full px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--border)] text-sm leading-relaxed resize-y"
         ></textarea>
         <div class="flex items-center justify-between gap-4 pt-1">
           <div>
@@ -432,6 +522,65 @@
       </div>
     </div>
 
+    <!-- 存储路径配置区 -->
+    <div class="p-3.5 rounded-xl bg-[var(--sidebar)] border border-[var(--border)] space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <div class="font-medium">本地数据库存储路径</div>
+          {#if storageInfo}
+            <span
+              class={`text-xs px-2 py-0.5 rounded-md border ${
+                storageInfo.isCustom
+                  ? 'bg-[var(--accent)] border-[var(--primary)]/40 text-[var(--primary)] font-medium'
+                  : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted)]'
+              }`}
+            >
+              {storageInfo.isCustom ? '自定义目录' : '默认目录'}
+            </span>
+          {/if}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onclick={handleOpenStorageDir}
+            class="px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs hover:bg-[var(--hover)] transition"
+          >
+            打开目录
+          </button>
+          <button
+            type="button"
+            disabled={!storageInfo}
+            onclick={handleCopyStoragePath}
+            class="px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs hover:bg-[var(--hover)] disabled:opacity-50 transition"
+          >
+            复制路径
+          </button>
+          <button
+            type="button"
+            onclick={handlePickStorageDir}
+            class="px-3 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] text-xs font-medium hover:opacity-90 transition"
+          >
+            修改路径
+          </button>
+          {#if storageInfo?.isCustom}
+            <button
+              type="button"
+              onclick={handleResetDefaultStorageDir}
+              class="px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs hover:bg-[var(--hover)] transition"
+            >
+              恢复默认
+            </button>
+          {/if}
+        </div>
+      </div>
+      <div class="px-3 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] font-mono text-xs break-all select-all text-[var(--fg)]">
+        {storageInfo?.dbPath ?? '读取中...'}
+      </div>
+      <div class="text-xs text-[var(--muted)]">
+        修改后自动热切换当前 SQLite 数据库，无需重启客户端；服务器密码与 Token 始终加密保存在系统凭据库中，不随目录迁移。
+      </div>
+    </div>
+
     <!-- 导出与备份区 -->
     <div class="p-3.5 rounded-xl bg-[var(--sidebar)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -519,9 +668,89 @@
         清空搜索 / 关闭弹窗
       </span>
     </div>
-    <span class="font-mono">Gotify Desktop v0.1.0</span>
+    <span class="font-mono">Gotify Desktop {appVersion ? `v${appVersion}` : ''}</span>
   </div>
 </div>
+
+{#if pendingStorageDir}
+  <div class="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="storage-modal-title"
+      class="w-full max-w-lg rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xl p-5 space-y-4 text-sm"
+    >
+      <div class="space-y-1">
+        <h3 id="storage-modal-title" class="text-base font-semibold">
+          {pendingStorageDir.hasExistingDb ? '目标目录已存在数据库文件' : '确认迁移并切换存储路径'}
+        </h3>
+        <p class="text-xs text-[var(--muted)]">
+          目标数据库：<span class="font-mono text-[var(--fg)] break-all">{pendingStorageDir.targetDbPath}</span>
+        </p>
+      </div>
+
+      {#if pendingStorageDir.hasExistingDb}
+        <div class="p-3.5 rounded-xl bg-[var(--sidebar)] border border-[var(--border)] text-xs space-y-1.5 leading-relaxed">
+          <div>
+            检测到目标目录中已有 <strong>gotify_desktop.db</strong>（大小 <strong>{formatBytes(pendingStorageDir.existingDbSizeBytes)}</strong>）。
+          </div>
+          <div class="text-[var(--muted)]">
+            你可以直接切换到该目录已有的数据，或用当前正在使用的数据库快照覆盖它。原目录文件不会被删除。
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={changingStorageDir}
+            onclick={() => (pendingStorageDir = null)}
+            class="px-3.5 py-1.5 rounded-lg bg-[var(--sidebar)] border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={changingStorageDir}
+            onclick={() => confirmChangeStorageDir('migrate')}
+            class="px-3.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--warning)] text-[var(--warning)] hover:bg-[var(--warning)] hover:text-white disabled:opacity-50 transition"
+          >
+            {changingStorageDir ? '处理中...' : '用当前数据覆盖目标目录'}
+          </button>
+          <button
+            type="button"
+            disabled={changingStorageDir}
+            onclick={() => confirmChangeStorageDir('use_existing')}
+            class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] font-medium hover:opacity-90 disabled:opacity-50 transition"
+          >
+            {changingStorageDir ? '切换中...' : '使用目标目录已有数据'}
+          </button>
+        </div>
+      {:else}
+        <div class="p-3.5 rounded-xl bg-[var(--sidebar)] border border-[var(--border)] text-xs space-y-1.5 leading-relaxed">
+          <div>将通过 SQLite 在线热备份（VACUUM INTO）把当前全部服务器、应用与消息归档复制到目标目录，并立即切换过去。</div>
+          <div class="text-[var(--muted)]">切换完成后，原目录中的旧数据库文件会保留作为备份，你确认无误后可自行清理。</div>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={changingStorageDir}
+            onclick={() => (pendingStorageDir = null)}
+            class="px-3.5 py-1.5 rounded-lg bg-[var(--sidebar)] border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={changingStorageDir}
+            onclick={() => confirmChangeStorageDir('migrate')}
+            class="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-fg)] font-medium hover:opacity-90 disabled:opacity-50 transition"
+          >
+            {changingStorageDir ? '迁移中...' : '确认迁移并切换'}
+          </button>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 <ConfirmModal
   open={cleanReadConfirmOpen}

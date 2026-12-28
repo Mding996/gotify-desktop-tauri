@@ -67,6 +67,70 @@
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let listScrollEl = $state<HTMLDivElement | null>(null);
 
+  const LIST_WIDTH_STORAGE_KEY = 'gotify_list_pane_width';
+  const DEFAULT_LIST_WIDTH = 400;
+  const MIN_LIST_WIDTH = 280;
+  const MAX_LIST_WIDTH = 720;
+  const MIN_RIGHT_PANE_WIDTH = 360;
+
+  function loadInitialListWidth(): number {
+    if (typeof localStorage === 'undefined') return DEFAULT_LIST_WIDTH;
+    const raw = Number(localStorage.getItem(LIST_WIDTH_STORAGE_KEY));
+    if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_LIST_WIDTH;
+    return Math.min(MAX_LIST_WIDTH, Math.max(MIN_LIST_WIDTH, Math.round(raw)));
+  }
+
+  let listPaneWidth = $state(loadInitialListWidth());
+  let contentAreaEl = $state<HTMLDivElement | null>(null);
+  let isResizingList = $state(false);
+  let cleanupResizeListeners: (() => void) | null = null;
+
+  function startResizeList(e: PointerEvent) {
+    if (e.button !== 0 || !contentAreaEl) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = listPaneWidth;
+    const availableWidth = contentAreaEl.getBoundingClientRect().width;
+    const dynamicMax = Math.max(
+      MIN_LIST_WIDTH,
+      Math.min(MAX_LIST_WIDTH, Math.floor(availableWidth - MIN_RIGHT_PANE_WIDTH))
+    );
+
+    isResizingList = true;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.round(startWidth + (ev.clientX - startX));
+      listPaneWidth = Math.min(dynamicMax, Math.max(MIN_LIST_WIDTH, next));
+    };
+
+    const stop = () => {
+      isResizingList = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      cleanupResizeListeners = null;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LIST_WIDTH_STORAGE_KEY, String(listPaneWidth));
+      }
+    };
+
+    cleanupResizeListeners = stop;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
+
+  function resetListWidth() {
+    listPaneWidth = DEFAULT_LIST_WIDTH;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LIST_WIDTH_STORAGE_KEY, String(DEFAULT_LIST_WIDTH));
+    }
+  }
+
   let sidebarCollapsed = $state(
     typeof localStorage !== 'undefined' && localStorage.getItem('gotify_sidebar_collapsed') === '1'
   );
@@ -440,6 +504,7 @@
     }).then((u) => unlisteners.push(u));
 
     return () => {
+      cleanupResizeListeners?.();
       unlisteners.forEach((fn) => fn());
     };
   });
@@ -707,8 +772,13 @@
       </div>
     </aside>
 
-    <!-- 第二段：中栏（消息列表） -->
-    <section class="w-96 xl:w-[430px] 2xl:w-[480px] bg-[var(--content)] border-r border-[var(--border)] flex flex-col shrink-0 min-h-0">
+    <!-- 第二段与第三段容器（支持左右拖拽调整宽度） -->
+    <div bind:this={contentAreaEl} class="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+      <!-- 第二段：中栏（消息列表） -->
+      <section
+        style={`width: ${listPaneWidth}px; max-width: calc(100% - ${MIN_RIGHT_PANE_WIDTH}px);`}
+        class="bg-[var(--content)] flex flex-col shrink-0 min-h-0"
+      >
       <div class="p-3.5 border-b border-[var(--border)] space-y-2.5">
         <div class="relative">
           <svg
@@ -1021,10 +1091,29 @@
           </button>
         </div>
       </div>
-    </section>
+      </section>
 
-    <!-- 第三段：右栏 -->
-    <section class="flex-1 bg-[var(--bg)] min-w-0 min-h-0 overflow-y-auto thin-scroll p-6">
+      <!-- 可拖拽分隔条 -->
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整消息列表与详情宽度"
+        title="左右拖拽调整列表宽度，双击恢复默认"
+        onpointerdown={startResizeList}
+        ondblclick={resetListWidth}
+        class="w-1.5 -mx-[3px] z-10 relative cursor-col-resize shrink-0 group select-none flex justify-center"
+      >
+        <div
+          class={`h-full transition-colors ${
+            isResizingList
+              ? 'w-[2px] bg-[var(--primary)]'
+              : 'w-px bg-[var(--border)] group-hover:w-[2px] group-hover:bg-[var(--primary)]/80'
+          }`}
+        ></div>
+      </div>
+
+      <!-- 第三段：右栏 -->
+      <section class="flex-1 bg-[var(--bg)] min-w-0 min-h-0 overflow-y-auto thin-scroll p-6">
       {#if rightView === 'manage'}
         <ManagePane
           server={managedServer}
@@ -1072,7 +1161,8 @@
           onNotify={notifyToast}
         />
       {/if}
-    </section>
+      </section>
+    </div>
   </main>
 
   <ComposePopup

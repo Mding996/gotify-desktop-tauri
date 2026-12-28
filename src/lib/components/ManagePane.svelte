@@ -636,12 +636,12 @@
                     </span>
                   </div>
                   <div class="text-[var(--muted)] truncate">{app.description || '无描述'}</div>
-                  <div class="flex items-center gap-2.5 flex-wrap pt-0.5">
-                    <span class="font-mono text-xs px-2 py-0.5 rounded bg-[var(--sidebar)] border border-[var(--border)]">
-                      App Token: {app.hasAppToken ? app.appTokenPreview : '未单独配置（Gotify v3 可直接发消息）'}
+                  <div class="flex items-center gap-2.5 flex-wrap pt-0.5 text-[13px]">
+                    <span class="px-2.5 py-0.5 rounded bg-[var(--sidebar)] border border-[var(--border)] text-[var(--fg)]">
+                      App Token: {#if app.hasAppToken}<span class="font-mono">{app.appTokenPreview}</span>{:else}<span class="text-[var(--muted)]">未单独配置（Gotify v3 可直接发消息）</span>{/if}
                     </span>
                     {#if app.hasAppToken}
-                      <button type="button" onclick={() => handleCopyToken(app)} class="text-[var(--link)] hover:underline">
+                      <button type="button" onclick={() => handleCopyToken(app)} class="text-[var(--link)] font-medium hover:underline">
                         复制 Token
                       </button>
                     {/if}
@@ -651,24 +651,24 @@
                         manualTokenAppId = manualTokenAppId === app.id ? null : app.id;
                         manualTokenValue = '';
                       }}
-                      class="text-[var(--link)] hover:underline"
+                      class="text-[var(--link)] font-medium hover:underline"
                     >
                       {app.hasAppToken ? '更新 Token' : '填入 Token'}
                     </button>
                     <button
                       type="button"
                       onclick={() => openResetTokenModal(app)}
-                      class="text-[var(--link)] hover:underline"
+                      class="text-[var(--link)] font-medium hover:underline"
                     >
                       重置 Token
                     </button>
                   </div>
-                  <div class="flex items-center gap-3 pt-0.5 text-xs">
+                  <div class="flex items-center gap-3 pt-0.5 text-[13px]">
                     <button
                       type="button"
                       disabled={uploadingAppId === app.id}
                       onclick={() => triggerIconUpload(app)}
-                      class="text-[var(--link)] hover:underline disabled:opacity-50"
+                      class="text-[var(--link)] font-medium hover:underline disabled:opacity-50"
                     >
                       {uploadingAppId === app.id ? '上传中...' : '更换图标'}
                     </button>
@@ -677,7 +677,7 @@
                         type="button"
                         disabled={uploadingAppId === app.id}
                         onclick={() => (pendingConfirm = { kind: 'deleteIcon', app })}
-                        class="text-[var(--muted)] hover:text-[var(--fg)] hover:underline disabled:opacity-50"
+                        class="text-[var(--muted)] font-medium hover:text-[var(--fg)] hover:underline disabled:opacity-50"
                       >
                         恢复默认图标
                       </button>
